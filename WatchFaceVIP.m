@@ -236,11 +236,20 @@ static NSString *XHBUrlEncode(NSString *str) {
     NSURLComponents *comps = [NSURLComponents componentsWithURL:self.request.URL resolvingAgainstBaseURL:NO];
     NSString *hitopid = @"";
     NSString *licenseReq = @"";
+    NSString *qUserId = @"";
+    NSString *qProductId = @"";
+    NSString *qVersionCode = @"";
     for (NSURLQueryItem *item in comps.queryItems) {
         if ([item.name caseInsensitiveCompare:@"hitopid"] == NSOrderedSame) {
             hitopid = item.value ?: @"";
         } else if ([item.name caseInsensitiveCompare:@"licenseReq"] == NSOrderedSame) {
             licenseReq = item.value ?: @"";
+        } else if ([item.name caseInsensitiveCompare:@"userId"] == NSOrderedSame) {
+            qUserId = item.value ?: @"";
+        } else if ([item.name caseInsensitiveCompare:@"productId"] == NSOrderedSame) {
+            qProductId = item.value ?: @"";
+        } else if ([item.name caseInsensitiveCompare:@"versionCode"] == NSOrderedSame) {
+            qVersionCode = item.value ?: @"";
         }
     }
 
@@ -251,15 +260,18 @@ static NSString *XHBUrlEncode(NSString *str) {
     }
 
     NSString *xSign = [self.request valueForHTTPHeaderField:@"x-sign"] ?: @"";
-    NSString *userId = @"";
-    NSRange atRange = [xSign rangeOfString:@"@"];
-    if (atRange.location != NSNotFound && atRange.location + 1 < xSign.length) {
-        userId = [xSign substringFromIndex:atRange.location + 1];
+    NSString *userId = qUserId.length ? qUserId : @"";
+    if (!userId.length) {
+        NSRange atRange = [xSign rangeOfString:@"@"];
+        if (atRange.location != NSNotFound && atRange.location + 1 < xSign.length) {
+            userId = [xSign substringFromIndex:atRange.location + 1];
+        }
     }
 
-    NSString *productId = meta[@"productId"] ?: @"";
-    NSString *ver = meta[@"version"] ?: @"2.1.2";
-    NSString *versionCode = [self.request valueForHTTPHeaderField:@"versionCode"] ?: @"201038310";
+    NSString *productId = (qProductId.length && ![qProductId isEqualToString:@"undefined"]) ? qProductId : (meta[@"productId"] ?: @"");
+    NSString *ver = [meta[@"version"] length] ? meta[@"version"] : @"2.1.2";
+    NSString *versionCode = [self.request valueForHTTPHeaderField:@"versionCode"];
+    if (!versionCode.length) versionCode = qVersionCode.length ? qVersionCode : @"1700011315";
 
     NSString *bodyStr = [NSString stringWithFormat:
         @"emuiVersion=&hitopid=%@&isFontGzip=&isZip=0&licenseReq=%@&productId=%@&type=1&userId=%@&ver=%@&versionCode=%@",
@@ -269,18 +281,18 @@ static NSString *XHBUrlEncode(NSString *str) {
     NSMutableURLRequest *applyReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://api-drcn.theme.dbankcloud.cn/servicesupport/theme/tis/service/v2/experience/apply"]];
     applyReq.HTTPMethod = @"POST";
     applyReq.HTTPBody = [bodyStr dataUsingEncoding:NSUTF8StringEncoding];
+
+    NSDictionary *origHeaders = self.request.allHTTPHeaderFields;
+    for (NSString *k in origHeaders) {
+        NSString *lk = k.lowercaseString;
+        if ([lk isEqualToString:@"host"] || [lk isEqualToString:@"content-length"] ||
+            [lk isEqualToString:@"content-type"] || [lk isEqualToString:@"accept-encoding"]) {
+            continue;
+        }
+        [applyReq setValue:origHeaders[k] forHTTPHeaderField:k];
+    }
     [applyReq setValue:@"1" forHTTPHeaderField:kXHBBypassHeader];
     [applyReq setValue:@"application/x-www-form-urlencoded; charset=utf-8" forHTTPHeaderField:@"Content-Type"];
-
-    NSArray *copyKeys = @[
-        @"authtype", @"x-appid", @"x-appBrand", @"x-brandChannel", @"x-accountBrand",
-        @"User-Agent", @"usertoken", @"x-devicemodel", @"devicetype", @"versionCode",
-        @"cipherVersion", @"x-clienttraceid", @"x-sign", @"Accept-Language", @"x-hc", @"emuiVersion"
-    ];
-    for (NSString *k in copyKeys) {
-        NSString *v = [self.request valueForHTTPHeaderField:k];
-        if (v.length) [applyReq setValue:v forHTTPHeaderField:k];
-    }
     if (![applyReq valueForHTTPHeaderField:@"cipherVersion"]) {
         [applyReq setValue:@"2" forHTTPHeaderField:@"cipherVersion"];
     }
@@ -324,17 +336,28 @@ static NSString *XHBUrlEncode(NSString *str) {
     if (!m[@"downUrl"] && fallbackUrl.length) {
         m[@"downUrl"] = fallbackUrl;
     }
-    if (!m[@"licenseReq"]) {
-        m[@"licenseReq"] = @"";
+    if (!m[@"licenseResp"]) {
+        m[@"licenseResp"] = @"";
     }
     NSData *out = [NSJSONSerialization dataWithJSONObject:m options:0 error:nil];
     [self deliverData:out ?: self.receivedData];
 }
 
 - (void)deliverData:(NSData *)data {
-    NSMutableDictionary *hdrs = [self.httpResponse.allHeaderFields mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary *hdrs = [NSMutableDictionary dictionary];
+    NSDictionary *origHdrs = self.httpResponse.allHeaderFields;
+    for (NSString *k in origHdrs) {
+        NSString *lk = k.lowercaseString;
+        if ([lk isEqualToString:@"content-encoding"] || [lk isEqualToString:@"transfer-encoding"] || [lk isEqualToString:@"content-length"]) {
+            continue;
+        }
+        hdrs[k] = origHdrs[k];
+    }
     hdrs[@"Content-Length"] = [NSString stringWithFormat:@"%lu", (unsigned long)data.length];
-    NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:(self.httpResponse.statusCode ?: 200) HTTPVersion:@"HTTP/1.1" headerFields:hdrs];
+    if (!hdrs[@"Content-Type"] && !hdrs[@"content-type"]) {
+        hdrs[@"Content-Type"] = @"application/json;charset=UTF-8";
+    }
+    NSHTTPURLResponse *resp = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:hdrs];
     [self.client URLProtocol:self didReceiveResponse:resp cacheStoragePolicy:NSURLCacheStorageNotAllowed];
     [self.client URLProtocol:self didLoadData:data];
     [self.client URLProtocolDidFinishLoading:self];
@@ -403,6 +426,7 @@ static NSString *XHBInjectScriptSource(void) {
     "Object.defineProperty(self,'response',{configurable:true,get:function(){return self.responseType==='json'?JSON.parse(newTxt):newTxt;}});}catch(_){}}"
     "},false);}"
     "return origOpen.apply(this,arguments);};"
+    "var origFetch=window.fetch;if(origFetch){window.fetch=function(input,init){var u=(typeof input==='string')?input:(input&&input.url?input.url:'');return origFetch.apply(this,arguments).then(function(r){if(!matchTarget(u))return r;return r.clone().text().then(function(t){var nt=rewriteText(u,t);return new Response(nt,{status:r.status,statusText:r.statusText,headers:r.headers});});});};}"
     "})();";
 }
 
@@ -470,7 +494,7 @@ static NSArray<Class> *XHBInjectProtocolClasses(NSArray<Class> *orig) {
         [ucc addScriptMessageHandler:[[XHBMessageHandler alloc] init] name:@"xhbSyncMeta"];
         WKUserScript *script = [[WKUserScript alloc] initWithSource:XHBInjectScriptSource()
                                                       injectionTime:WKUserScriptInjectionTimeAtDocumentStart
-                                                   forMainFrameOnly:YES];
+                                                   forMainFrameOnly:NO];
         [ucc addUserScript:script];
     }
     return ucc;

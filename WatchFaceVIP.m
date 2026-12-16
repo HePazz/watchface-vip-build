@@ -157,7 +157,8 @@ static NSString *XHBUrlEncode(NSString *str) {
     }
     NSString *path = url.path ?: @"";
     if ([path containsString:@"/subscription/queryall"] ||
-        [path containsString:@"/tis/service/v2/downloadinfo/query"]) {
+        [path containsString:@"/tis/service/v2/downloadinfo/query"] ||
+        [path containsString:@"/v2/service/resource/getresourcesign"]) {
         return YES;
     }
     return NO;
@@ -171,6 +172,35 @@ static NSString *XHBUrlEncode(NSString *str) {
     self.receivedData = [NSMutableData data];
     NSMutableURLRequest *mutableReq = [self.request mutableCopy];
     [mutableReq setValue:@"1" forHTTPHeaderField:kXHBBypassHeader];
+
+    NSString *path = mutableReq.URL.path ?: @"";
+    if ([path containsString:@"/v2/service/resource/getresourcesign"]) {
+        NSData *bodyData = mutableReq.HTTPBody;
+        if (!bodyData && mutableReq.HTTPBodyStream) {
+            NSInputStream *stream = mutableReq.HTTPBodyStream;
+            [stream open];
+            NSMutableData *buf = [NSMutableData data];
+            uint8_t tmp[4096];
+            while ([stream hasBytesAvailable]) {
+                NSInteger n = [stream read:tmp maxLength:sizeof(tmp)];
+                if (n > 0) [buf appendBytes:tmp length:(NSUInteger)n];
+                else break;
+            }
+            [stream close];
+            bodyData = buf;
+        }
+        if (bodyData.length > 0) {
+            id j = [NSJSONSerialization JSONObjectWithData:bodyData options:NSJSONReadingMutableContainers error:nil];
+            if ([j isKindOfClass:[NSMutableDictionary class]]) {
+                j[@"operateType"] = @"1";
+                NSData *newBody = [NSJSONSerialization dataWithJSONObject:j options:0 error:nil];
+                if (newBody.length > 0) {
+                    mutableReq.HTTPBody = newBody;
+                    [mutableReq setValue:[NSString stringWithFormat:@"%lu", (unsigned long)newBody.length] forHTTPHeaderField:@"Content-Length"];
+                }
+            }
+        }
+    }
 
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     self.internalSession = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:nil];

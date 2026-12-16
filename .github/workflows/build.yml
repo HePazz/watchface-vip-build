@@ -1,0 +1,32 @@
+name: Build WatchFaceVIP dylib
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Compile WatchFaceVIP.dylib
+        run: |
+          SDK_PATH=$(xcrun --sdk iphoneos --show-sdk-path)
+          clang -arch arm64 \
+            -isysroot "$SDK_PATH" \
+            -miphoneos-version-min=14.0 \
+            -shared -fobjc-arc \
+            -framework Foundation \
+            -framework WebKit \
+            -Wl,-install_name,@executable_path/Frameworks/WatchFaceVIP.dylib \
+            WatchFaceVIP.m -o WatchFaceVIP.dylib
+          codesign -f -s - WatchFaceVIP.dylib
+          file WatchFaceVIP.dylib
+          otool -L WatchFaceVIP.dylib
+
+      - name: Upload dylib artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: WatchFaceVIP-dylib
+          path: WatchFaceVIP.dylib

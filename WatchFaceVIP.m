@@ -158,7 +158,8 @@ static NSString *XHBUrlEncode(NSString *str) {
     NSString *path = url.path ?: @"";
     if ([path containsString:@"/subscription/queryall"] ||
         [path containsString:@"/tis/service/v2/downloadinfo/query"] ||
-        [path containsString:@"/v2/service/resource/getresourcesign"]) {
+        [path containsString:@"/v2/service/resource/getresourcesign"] ||
+        [path containsString:@"/tis/service/v2/getBuySourceByIds"]) {
         return YES;
     }
     return NO;
@@ -239,6 +240,21 @@ static NSString *XHBUrlEncode(NSString *str) {
         NSData *patched = XHBPatchSubscriptionData(self.receivedData);
         [self deliverData:patched];
         return;
+    }
+
+    if ([path containsString:@"/tis/service/v2/getBuySourceByIds"]) {
+        id obj = [NSJSONSerialization JSONObjectWithData:self.receivedData options:NSJSONReadingMutableContainers error:nil];
+        if ([obj isKindOfClass:[NSMutableDictionary class]] && [obj[@"body"] isKindOfClass:[NSMutableArray class]]) {
+            for (id item in (NSMutableArray *)obj[@"body"]) {
+                if ([item isKindOfClass:[NSMutableDictionary class]]) {
+                    item[@"isOrdered"] = @1;
+                    item[@"isCharge"] = @"0";
+                }
+            }
+            NSData *patched = [NSJSONSerialization dataWithJSONObject:obj options:0 error:nil];
+            [self deliverData:patched ?: self.receivedData];
+            return;
+        }
     }
 
     if ([path containsString:@"/tis/service/v2/downloadinfo/query"]) {
@@ -574,6 +590,12 @@ static void WF_ApplyAntiRollbackHooks(void) {
     WF_HookClassMethod("_TtC12WatchFaceSDK28WFTrialThemesInstallObserver", "removefromCacheWithId:", (IMP)WF_NoopVoid1);
     WF_HookInstanceMethod("_TtC12WatchFaceSDK25WFTrialExpireNotification", "notifyWatchExpireWithWatchname:", (IMP)WF_NoopVoid1);
     WF_HookClassMethod("_TtC12WatchFaceSDK23HWWatchFaceCloudManager", "getMembershipStatus", (IMP)WF_ReturnMemberStatusOne);
+    WF_HookInstanceMethod("HWWatchFaceInteractor", "deleteMembershipFreeIfUserNotMember", (IMP)WF_NoopVoid1);
+    WF_HookInstanceMethod("HWWatchFaceInteractor", "startTrialTime", (IMP)WF_NoopVoid1);
+    WF_HookInstanceMethod("HWWatchFaceInteractor", "preRemoveWatchFace", (IMP)WF_NoopVoid1);
+    WF_HookInstanceMethod("HWWatchFaceInteractor", "setWatchFaceTrialInfo:hitopId:version:width:heich:", (IMP)WF_NoopVoid1);
+    WF_HookInstanceMethod("HWWatchFaceManager", "deleteMembershipFreeWatchFaceIfUserNotMember", (IMP)WF_NoopVoid1);
+    WF_HookClassMethod("WFSWatchFaceTool", "saveTrialWatchFaceInfo:", (IMP)WF_NoopVoid1);
 }
 
 __attribute__((constructor))
